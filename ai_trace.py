@@ -27,7 +27,8 @@ STEPS = {
     "1": {"name": "格式转换 (perfetto → systrace)",         "script": "convert_trace.py",
           "args": [], "required": True},
     "2": {"name": "IO 事件提取 (16列 XLSX/CSV)",            "script": "parse_block_io.py",
-          "args": ["--start", "--end", "--timeout"], "required": True},
+          "args": ["--start", "--end", "--buffer-s", "--timeout"],
+          "flags": ["--time-range-only"], "required": True},
     "3": {"name": "超大 Trace 时间切片拆分",                "script": "split_trace.py",
           "args": ["--pairs", "--format", "--timeout"], "required": False, "positional": True},
     "4": {"name": "IO 时延分析 (调度+器件耗时分布图)",       "script": "io_latency_chart.py",
@@ -255,6 +256,23 @@ def prompt_params(step_key, state):
         except ValueError:
             return val
 
+    # 步骤 2 的布尔开关：只解析指定时间范围内 IO（不解析全量，适合超大 trace 分表）
+    if step_key == "2" and "--time-range-only" in step.get("flags", []):
+        flag_default = bool(section_cfg.get("time_range_only", False))
+        saved_flag = state.get("2_time-range-only", "")
+        hint_flag = f" (上次: {saved_flag})" if saved_flag else ""
+        prompt_flag = f"  只解析指定时间范围内 IO（不解析全量, 适合超大 trace 分表）(Y/n, 默认: {'Y' if flag_default else 'n'}{hint_flag}): "
+        val_flag = input(prompt_flag).strip().lower()
+        if val_flag in ("y", "yes", "true", "1"):
+            params["--time-range-only"] = True
+            state["2_time-range-only"] = "y"
+        elif val_flag == "":
+            if flag_default:
+                params["--time-range-only"] = True
+                state["2_time-range-only"] = "y"
+        elif val_flag in ("n", "no", "false", "0"):
+            state["2_time-range-only"] = "n"
+
     for arg_name in step["args"]:
         key = f"{step_key}_{arg_name.lstrip('-')}"
         saved = state.get(key, "")
@@ -286,6 +304,16 @@ def prompt_params(step_key, state):
             elif cfg_default:
                 params["--end"] = cfg_default
             state["end"] = str(params.get("--end", cfg_default or ""))
+
+        elif arg_name == "--buffer-s":
+            if not params.get("--time-range-only"):
+                continue
+            cfg_default = _cfg("buffer_s", "3.0")
+            saved_hint = f" (上次: {saved})" if saved and saved != cfg_default else ""
+            prompt = f"  '全部 IO' 相对目标范围前后扩展秒数 (默认: {cfg_default}{saved_hint}): "
+            val = input(prompt).strip()
+            params["--buffer-s"] = val if val else cfg_default
+            state[key] = params["--buffer-s"]
 
         elif arg_name == "--sheet":
             cfg_default = _cfg("sheet", "全部 IO")

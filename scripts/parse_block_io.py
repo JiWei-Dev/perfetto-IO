@@ -35,8 +35,8 @@ def parse_csv_output(text):
     return rows[0], rows[1:]
 
 
-def build_sql():
-    return """
+def build_sql(start_ns=None, end_ns=None):
+    sql = """
 SELECT
     COALESCE(p.name, '<kernel>') AS process_name,
     COALESCE(CAST(p.pid AS TEXT), '') AS pid,
@@ -59,9 +59,11 @@ LEFT JOIN process p ON t.upid = p.upid
 LEFT JOIN args a ON e.arg_set_id = a.arg_set_id
     AND a.key IN ('dev', 'sector', 'nr_sector', 'bytes', 'rwbs', 'comm', 'cmd', 'error')
 WHERE e.name IN ('block_rq_insert', 'block_rq_issue', 'block_rq_complete')
-GROUP BY e.id
-ORDER BY e.ts
 """
+    if start_ns is not None and end_ns is not None:
+        sql += f"  AND e.ts >= {int(start_ns)} AND e.ts <= {int(end_ns)}\n"
+    sql += "GROUP BY e.id\nORDER BY e.ts\n"
+    return sql
 
 
 def decode_device(dev_num):
@@ -242,6 +244,14 @@ def parse_args():
         "--timeout", type=int, default=300,
         help="trace_processor_shell SQL 查询超时秒数（默认 300）"
     )
+    parser.add_argument(
+        "--time-range-only", action="store_true", default=None,
+        help="只解析指定时间范围内的 IO（不解析全量），适合超大 trace 分表；'全部 IO' 变为 [start-buffer, end+buffer] 缓冲范围"
+    )
+    parser.add_argument(
+        "--buffer-s", type=float, default=None,
+        help="'全部 IO' 相对目标时间范围前后扩展的秒数（默认 3.0，仅 time_range_only 生效）"
+    )
     return parser.parse_args()
 
 
@@ -279,6 +289,11 @@ def main():
 
     start_ns = int(args.start * 1_000_000_000) if args.start is not None else None
     end_ns = int(args.end * 1_000_000_000) if args.end is not None else None
+
+    if args.time_range_only is None:
+        args.time_range_only = bool(block_cfg.get("time_range_only", False))
+    if args.buffer_s is None:
+        args.buffer_s = float(block_cfg.get("buffer_s", 3.0))
 
     project_root = get_project_root()
     trace_dir = os.path.join(project_root, "trace")
@@ -323,7 +338,20 @@ def main():
         print(f"[解析] {os.path.basename(trace_file)}")
         print(f"  执行 SQL 查询...")
 
-        sql = build_sql()
+        # 只解析指定时间范围（不解析全量）：SQL 层面前后各扩展 buffer_s 秒
+        sql_start_ns = None
+        sql_end_ns = None
+        if args.time_range_only:
+            if start_ns is None:
+                print("  [警告] --time-range-only 需要同时指定 --start/--end，已回退为解析全量 IO")
+            else:
+                buffer_ns = int(args.buffer_s * 1_000_000_000)
+                sql_start_ns = start_ns - buffer_ns
+                sql_end_ns = end_ns + buffer_ns
+                print(f"  仅解析缓冲时间范围 [{sql_start_ns/1e9:.3f}s, {sql_end_ns/1e9:.3f}s]"
+                      f"（目标 [{args.start:.3f}s, {args.end:.3f}s] 前后各 {args.buffer_s:.1f}s）")
+
+        sql = build_sql(sql_start_ns, sql_end_ns)
         try:
             raw_output = run_sql(trace_processor_shell, trace_file, sql, timeout=args.timeout)
         except RuntimeError as e:
@@ -340,6 +368,8 @@ def main():
         wb = Workbook()
 
         write_sheets(wb, "全部 IO", headers, all_rows)
+        if args.time_range_only and sql_start_ns is not None:
+            print(f"  「全部 IO」= 缓冲范围 [{sql_start_ns/1e9:.3f}s, {sql_end_ns/1e9:.3f}s]（非全量 trace）")
 
         if start_ns is not None:
             filtered_rows = []

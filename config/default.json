@@ -8,7 +8,7 @@
   "_format_ns": "  纳秒值可直接从 Perfetto UI 时间轴复制: 右键时间戳 → Copy raw value",
   "_format_sec": "  秒值 = 纳秒 / 1_000_000_000，例: 237866.030787 秒",
   "_format_pairs": "  --pairs 每组格式: start_ns:end_ns，多组用空格分隔",
-  "_format_sheet": "  sheet: 全部 IO = 全量事件, 时间范围 IO = 仅 --start/--end 范围内的事件",
+  "_format_sheet": "  sheet: 全部 IO = 全量事件(或 time_range_only 时的缓冲范围), 时间范围 IO = 仅 --start/--end 范围内的事件",
   "_format_pcap": "  pcap: 99.9 表示图表横坐标截断到 P99.9，即只显示前 99.9% 的数据",
 
   "trace_name": "com.ss.android.ugc.aweme",
@@ -23,12 +23,18 @@
     "start": null,
     "end": null,
 
+    "time_range_only": false,
+    "_time_range_only_note": "true = 只解析指定时间范围内的 IO（不解析全量），适合超大 trace 分表；此时 '全部 IO' 变为 [start-buffer_s, end+buffer_s] 缓冲范围",
+    "buffer_s": 3.0,
+    "_buffer_s_note": "'全部 IO' 相对 [start,end] 前后各扩展的秒数，仅在 time_range_only=true 时生效",
+
     "timeout": 900,
     "_timeout_note": "整体执行超时秒数（含 SQL 查询与 Excel 保存），百万行级 Excel 建议 ≥ 1200",
 
     "_examples": {
       "_eg1": "\"start_ns\": 237863509246000, \"end_ns\": 237870000743000 → com.ss.android.ugc.aweme 全程",
-      "_eg2": "\"start\": 237863.509, \"end\": 237870.001                      → 秒值等效写法"
+      "_eg2": "\"start\": 237863.509, \"end\": 237870.001                      → 秒值等效写法",
+      "_eg3": "\"time_range_only\": true, \"buffer_s\": 3.0 → 目标 [30,50]s 时 '全部 IO' 变为 [27,53]s 缓冲范围"
     }
   },
 

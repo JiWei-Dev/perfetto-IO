@@ -84,7 +84,9 @@ AI-trace/
     "start_ns": "",               // 起始时间 (纳秒), 例: 110280321901428
     "end_ns": "",                 // 截止时间 (纳秒), 例: 110457720394070
     "start": "",                  // 起始时间 (秒), 例: 13229.127
-    "end": ""                     // 截止时间 (秒), 例: 13235.444
+    "end": "",                    // 截止时间 (秒), 例: 13235.444
+    "time_range_only": false,     // true = 只解析指定时间范围内 IO (不解析全量), 适合超大 trace 分表
+    "buffer_s": 3.0               // "全部 IO" 相对 [start,end] 前后各扩展的秒数, 仅 time_range_only 生效
   },
 
   "split_trace": {              // 步骤3: 超大 trace 切片拆分
@@ -240,6 +242,7 @@ out/<trace名称>/<trace名称>.systrace
 ```powershell
 python scripts\parse_block_io.py                                    # 全量
 python scripts\parse_block_io.py --start 13229.127 --end 13235.444  # 时间范围
+python scripts\parse_block_io.py --start 30 --end 50 --time-range-only --buffer-s 3   # 超大 trace 只解析缓冲范围
 ```
 
 ### 命令行参数
@@ -248,8 +251,15 @@ python scripts\parse_block_io.py --start 13229.127 --end 13235.444  # 时间范�
 |---|---|---|
 | `--start` | float(秒) | 起始时间 |
 | `--end` | float(秒) | 结束时间 |
+| `--time-range-only` | 开关 | 只解析指定时间范围内 IO（不解析全量），适合超大 trace 分表 |
+| `--buffer-s` | float(秒) | 「全部 IO」相对目标范围前后各扩展的秒数（默认 3.0，仅 `--time-range-only` 生效） |
 
 > 必须同时指定, 且 `start < end`。
+
+> **超大 trace 优化**: 当 IO 事件过多时，解析全量 IO 意义不大。开启 `--time-range-only`
+> 后 SQL 只在 `[start - buffer_s, end + buffer_s]` 范围内查询，例如指定 `[30,50]s`、`buffer_s=3`
+> 时，「全部 IO」实际变为 `[27,53]s` 的缓冲范围（前后各扩 3 秒避免边界事件丢失），
+> 「时间范围 IO」仍严格对应 `[30,50]s`。
 
 ### 输出
 
@@ -260,7 +270,7 @@ out/<trace名称>/<trace名称>_block_io.csv   （同步输出，16 列数据完
 
 | Sheet | 内容 | 条件 |
 |---|---|---|
-| 全部 IO | 全部事件 | 总是生成 |
+| 全部 IO | 全部事件（或 `--time-range-only` 时的缓冲范围 `[start-buffer_s, end+buffer_s]`） | 总是生成 |
 | 时间范围 IO | 时间段内事件 | 指定 `--start --end` |
 
 > **CSV vs XLSX**: 数据内容完全一致。CSV 生成瞬间完成（纯文本 I/O），适合快速校验；
