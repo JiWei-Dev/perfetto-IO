@@ -1,6 +1,6 @@
 # AI-trace — Perfetto Block IO 分析工具集
 
-本项目提供一套完整的 Android/Linux Perfetto trace 解析工具，聚焦于 **Block IO 事件** 的提取、时延计算、IO 大小分析与可视化。
+本项目提供一套完整的 Android/Linux Perfetto trace（以及 systrace/ftrace 文本 trace）解析工具，聚焦于 **Block IO 事件** 的提取、时延计算、IO 大小分析与可视化。
 
 ## 目录结构
 
@@ -8,7 +8,7 @@
 AI-trace/
 ├── bin/windows-amd64/
 │   └── trace_processor_shell.exe    # Perfetto 官方 trace 解析工具（v58.2）
-├── trace/                            # 原始 .perfetto-trace / .perfetto 文件
+├── trace/                            # 原始 .perfetto-trace / .perfetto 文件，以及 systrace/ftrace 文本 trace（如 io_trace_周日022606_000213）
 ├── out/                              # 输出目录，按 trace 名称分子目录
 │   └── <trace名称>/
 │       ├── <trace名称>.systrace                # 步骤1：systrace 文本
@@ -40,7 +40,8 @@ AI-trace/
 ├── scripts/
 │   ├── config_loader.py              # 共享模块：配置文件加载（default.json/ai_default.json）
 │   ├── convert_trace.py              # 步骤1：格式转换
-│   ├── parse_block_io.py             # 步骤2：IO 事件提取
+│   ├── parse_block_io.py             # 步骤2：IO 事件提取（perfetto 二进制 trace）
+│   ├── parse_systrace_block_io.py    # 步骤2：IO 事件提取（systrace/ftrace 文本 trace 专用）
 │   ├── split_trace.py                # 步骤3：超大 trace 时间切片拆分
 │   ├── io_reader.py                  # 共享模块：CSV/XLSX 统一读取
 │   ├── io_latency_chart.py           # 步骤4：IO 时延计算与绘图
@@ -209,6 +210,20 @@ pip install openpyxl matplotlib numpy
                               超大 trace → 按时间切片拆分（多个独立 block_io 文件）
 ```
 
+**文本 trace 分支（systrace / ftrace 文本）**:
+
+```
+trace 文本（如 trace/io_trace_周日022606_000213）
+      |
+  步骤2: parse_systrace_block_io.py
+      |
+      v
+同一 16 列 block_io.xlsx（Sheet: 全部 IO / 时间范围 IO）
+      |
+      v
+步骤4-9 / AI1 / AI2 全部共用（无需步骤1格式转换；步骤3切片不适用）
+```
+
 ---
 
 ## 脚本1: `convert_trace.py` — 格式转换
@@ -231,11 +246,12 @@ out/<trace名称>/<trace名称>.systrace
 
 ---
 
-## 脚本2: `parse_block_io.py` — Block IO 事件提取
+## 步骤2: IO 事件提取 — `parse_block_io.py`（perfetto） / `parse_systrace_block_io.py`（文本 trace）
 
 ### 功能
 
 从原始 trace 提取 **block_rq_insert / block_rq_issue / block_rq_complete** 三类事件, 输出 16 列 Excel。
+perfetto 二进制 trace 使用 `parse_block_io.py`；systrace/ftrace 文本 trace 使用 `parse_systrace_block_io.py`（见下方「文本 trace」小节）。
 
 ### 使用方式
 
@@ -331,6 +347,65 @@ GROUP BY e.id ORDER BY e.ts
 **关键解码**:
 - 设备号: `MKDEV(major, minor) = (major << 8) | minor`
 - rwbs: `R`=Read, `W`=Write, `S`=Sync, `A`=RAhead, `M`=Meta
+
+### 文本 trace（systrace / ftrace）: `parse_systrace_block_io.py`
+
+当 trace 不是 perfetto 二进制，而是 ftrace 文本（systrace 文本，如 `trace/io_trace_周日022606_000213`）时，使用专用脚本
+`scripts/parse_systrace_block_io.py` 完成步骤2，输出与 `parse_block_io.py` 完全一致的 16 列表格。
+
+**事件行格式**:
+
+```
+<comm>-<tid> ( <tgid>) [<cpu>] <flags> <秒.微秒>: block_rq_<类型>: <args>
+
+SettingsProvide-1527 ( 1291) [002] ...1. 3087.318274: block_rq_insert: 179,0 WS 20480 () 17323904 + 40 rt,4 [SettingsProvide]
+kworker/2:2H-10293   (10293) [002] ..... 3087.319033: block_rq_issue:  179,0 WS 20480 () 17323904 + 40 rt,4 [kworker/2:2H]
+<idle>-0             (-------) [002] ..s1. 3087.325622: block_rq_complete: 179,0 WS () 17323904 + 40 rt,4 [0]
+```
+
+**使用方式**:
+
+```powershell
+python scripts\parse_systrace_block_io.py --trace io_trace_周日022606_000213                       # 全量，仅生成「全部 IO」
+python scripts\parse_systrace_block_io.py --trace trace\io_trace_周日022606_000213 --start 3087.3 --end 3275.8  # 指定时间范围
+python scripts\parse_systrace_block_io.py --trace io_trace_周日022606_000213 --start 3087.3 --end 3090 --time-range-only --buffer-s 3
+```
+
+**命令行参数**:
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `--trace` | str | systrace 文本 trace（`trace/` 下文件名或完整路径）；不指定则处理 `trace/` 下非 perfetto 文件 |
+| `--start` / `--end` | float(秒) | 时间范围（本 trace 的秒值，如 `3087.3` / `3275.8`） |
+| `--start-ns` / `--end-ns` | float(纳秒) | 时间范围纳秒写法，优先于秒写法 |
+| `--time-range-only` | 开关 | 只保留 `[start-buffer_s, end+buffer_s]` 范围内的 IO 作为「全部 IO」 |
+| `--buffer-s` | float(秒) | 「全部 IO」前后扩展秒数（默认 3.0，仅 `--time-range-only` 生效） |
+| `--timeout` | int | 兼容主控步骤2参数（文本解析无子进程超时） |
+
+**解析映射**:
+
+| 列 | 文本 trace 来源 |
+|---|---|
+| IO 进程名称 | `tgid` 对应主线程（`tid == tgid`）的 comm；主线程未出现时回退为该 tgid 首个 comm |
+| 进程 PID / 线程 TID / 线程名称 | 行前缀的 `tgid` / `tid` / comm；`<idle>-0 (-------)` 对齐 perfetto 为 `<kernel>` / `0` / `swapper` |
+| 时间 (秒) / 时间 (纳秒) | 行内时间戳（`Decimal` 精确换算到纳秒） |
+| 运行 CPU / Trace 字段名称 | `[cpu]` / `block_rq_insert`、`block_rq_issue`、`block_rq_complete` |
+| 设备号 | `179,0` → `179:0` |
+| 请求扇区地址 / 数量 / 字节数 | `sector + nr_sector`，及 `bytes`（旧内核无该字段时留空） |
+| 读写类型 | `rwbs` 经同一 `decode_rwbs` 解码，如 `WS (Write\|Sync)` |
+| 进程 Comm / 错误码 | insert、issue 行末 `[comm]`；complete 行末 `[0]` 为错误码（此时 Comm、字节数为空） |
+
+**输出与兼容性**:
+
+```
+out/<trace名称>/<trace名称>_block_io.xlsx
+```
+
+- 输出路径、16 列列名、Sheet 名（`全部 IO` / `时间范围 IO`）与 `parse_block_io.py` 一致；
+- **步骤 4-9、AI1 / AI2、`convert_to_csv.py` 全部共用**，无需任何改动；
+- **步骤 1 不需要**（本身就是文本）；**步骤 3 不适用**（底层依赖 `trace_processor_shell` 查询 perfetto 二进制）；
+- 与 perfetto 路径的差异：文本 trace 时间戳只到微秒（纳秒列末尾为 `000`）；进程名受内核 comm 15 字符限制可能截断；
+- 配置 `parse_block_io` 中的时间范围若与当前文本 trace 时间跨度无交集，脚本会给出警告并忽略，默认输出全量，避免误生成空表。
 
 ---
 
@@ -944,6 +1019,7 @@ python ai_trace.py --reset          # 重置参数记忆
 | **状态追踪** | 已完成步骤标记 `✓`，重开脚本也能看到进度 |
 | **容错设计** | 各步骤独立子进程执行，任一步骤失败不中断后续步骤 |
 | **Trace 选择** | 多 trace 文件时交互选择，单文件自动跳过 |
+| **文本 trace 支持** | 自动识别 `trace/` 下非 perfetto 的 systrace/ftrace 文本 trace；步骤 2 自动切换为 `parse_systrace_block_io.py`，后续步骤 4-9 共用同一 `block_io.xlsx` |
 | **表格选择** | 步骤4-8 自动扫描 `out/` 及 `_segments/` 目录下所有 `*_block_io.*` 文件，支持交互选择切片表格 |
 | **Sheet 选择** | 读取 XLSX 时，Sheet 名不存在或传 `?` 时，自动列出所有 Sheet 名称供按编号选择 |
 | **多目标分隔** | `--pid`/`--tid` 支持中/英文逗号、分号或空格分隔，中文逗号「，」也能正确解析 |
@@ -1041,4 +1117,23 @@ python scripts\AI\io_chat.py --trace com.ss.android.ugc.aweme
 # AI > （列出目录项，完整加载 io_stall_report.md，预览 io_stall_data.txt，并给出解读）
 
 # 也可用 /read、/ls 手动操作，输入 /help 查看全部命令
+```
+
+### 方式六: systrace / ftrace 文本 trace 工作流
+
+适用于 `trace/` 下的 ftrace 文本（如 `trace/io_trace_周日022606_000213`），无需步骤 1 格式转换：
+
+```powershell
+# 1. 步骤2：文本 trace 解析为 block_io.xlsx（时间用本 trace 的秒值）
+python scripts\parse_systrace_block_io.py --trace io_trace_周日022606_000213 --start 3087.3 --end 3275.8
+
+# 2. 后续步骤与 perfetto 完全共用
+python scripts\io_latency_chart.py --sheet "时间范围 IO" --pcap 99.9
+python scripts\io_size_chart.py --sheet "时间范围 IO"
+python scripts\io_process_stats.py --sheet "时间范围 IO"
+python scripts\io_diagnosis.py --sheet "时间范围 IO"
+python scripts\generate_report.py --trace-name io_trace_周日022606_000213
+
+# 或通过主控脚本交互选择该文本 trace 后直接跑步骤2及后续步骤（步骤3切片不适用）
+python ai_trace.py
 ```

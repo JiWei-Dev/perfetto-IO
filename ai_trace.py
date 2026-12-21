@@ -112,21 +112,27 @@ def detect_traces():
     trace_dir = os.path.join(PROJECT_ROOT, "trace")
     if not os.path.isdir(trace_dir):
         return []
-    files = glob.glob(os.path.join(trace_dir, "*.perfetto-trace"))
-    files += glob.glob(os.path.join(trace_dir, "*.perfetto"))
-    files = sorted(set(files))
+    # .perfetto-trace / .perfetto 二进制 trace，以及 systrace/ftrace 文本 trace
+    files = []
+    for name in sorted(os.listdir(trace_dir)):
+        path = os.path.join(trace_dir, name)
+        if os.path.isfile(path) and not name.startswith("."):
+            files.append(path)
     return [os.path.basename(f) for f in files]
+
+
+def is_text_trace(trace_file):
+    """非 .perfetto-trace / .perfetto 的文件按 systrace/ftrace 文本 trace 处理。"""
+    return not trace_file.lower().endswith((".perfetto-trace", ".perfetto"))
 
 
 def select_trace(traces, state):
     if not traces:
-        print("\n[错误] trace 目录下未找到 .perfetto-trace 或 .perfetto 文件，请先将 trace 放入 trace/ 目录")
+        print("\n[错误] trace 目录下未找到 trace 文件，请先将 .perfetto-trace / .perfetto / systrace 文本 trace 放入 trace/ 目录")
         return None, None
 
     if len(traces) == 1:
-        name = traces[0].replace(".perfetto-trace", "")
-        if name.endswith(".perfetto"):
-            name = name[:-len(".perfetto")]
+        name = os.path.splitext(traces[0])[0]
         print(f"\n自动选择唯一 trace: {traces[0]}")
         out_dir = os.path.join(PROJECT_ROOT, "out", name)
         state["trace_file"] = traces[0]
@@ -158,9 +164,7 @@ def select_trace(traces, state):
             pass
         print(f"  输入无效，请输入 1-{len(traces)}")
 
-    name = sel.replace(".perfetto-trace", "")
-    if name.endswith(".perfetto"):
-        name = name[:-len(".perfetto")]
+    name = os.path.splitext(sel)[0]
     out_dir = os.path.join(PROJECT_ROOT, "out", name)
     state["trace_file"] = sel
     state["trace_name"] = name
@@ -665,7 +669,12 @@ def run_script(step_key, params, state, interactive=True):
     if not step:
         print(f"\n[错误] 未知步骤: {step_key}")
         return False
-    script_path = os.path.join(SCRIPTS_DIR, step.get("subdir", ""), step["script"])
+    script_name = step["script"]
+    if step_key == "2":
+        trace_file = state.get("trace_file", "")
+        if trace_file and is_text_trace(trace_file):
+            script_name = "parse_systrace_block_io.py"
+    script_path = os.path.join(SCRIPTS_DIR, step.get("subdir", ""), script_name)
 
     if not os.path.isfile(script_path):
         print(f"\n[错误] 脚本不存在: {script_path}")
@@ -882,7 +891,7 @@ def interactive():
             if traces:
                 select_trace(traces, state)
             else:
-                print("\n未找到 trace 文件，请将 .perfetto-trace 或 .perfetto 放入 trace/ 目录")
+                print("\n未找到 trace 文件，请将 .perfetto-trace / .perfetto / systrace 文本 trace 放入 trace/ 目录")
 
         elif choice == "R":
             if os.path.isfile(STATE_FILE):
