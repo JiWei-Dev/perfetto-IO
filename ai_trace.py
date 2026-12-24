@@ -25,10 +25,10 @@ STEP_ORDER = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
 
 STEPS = {
     "1": {"name": "格式转换 (perfetto → systrace)",         "script": "convert_trace.py",
-          "args": [], "required": True},
+          "args": [], "required": False},
     "2": {"name": "IO 事件提取 (16列 XLSX/CSV)",            "script": "parse_block_io.py",
           "args": ["--start", "--end", "--buffer-s", "--timeout"],
-          "flags": ["--time-range-only"], "required": True},
+          "flags": ["--time-range-only"], "required": False},
     "3": {"name": "超大 Trace 时间切片拆分",                "script": "split_trace.py",
           "args": ["--pairs", "--format", "--timeout"], "required": False, "positional": True},
     "4": {"name": "IO 时延分析 (调度+器件耗时分布图)",       "script": "io_latency_chart.py",
@@ -669,6 +669,13 @@ def run_script(step_key, params, state, interactive=True):
     if not step:
         print(f"\n[错误] 未知步骤: {step_key}")
         return False
+
+    # 纯文本 ftrace（systrace）trace 可直接用文本编辑器打开查看，无需格式转换
+    if step_key == "1":
+        trace_file = state.get("trace_file", "")
+        if trace_file and is_text_trace(trace_file):
+            print("\n[步骤 1] 当前 trace 为 systrace/ftrace 纯文本格式，可直接用文本编辑器打开查看，无需格式转换，已跳过。")
+            return True
     script_name = step["script"]
     if step_key == "2":
         trace_file = state.get("trace_file", "")
@@ -823,8 +830,7 @@ def show_menu(state):
         step = STEPS[key]
         done = state.get(f"{key}_done", False)
         mark = "[ok]" if done else "[  ]"
-        required = "[必选]" if step["required"] else "[可选]"
-        print(f"  {mark} {key}. {step['name']} {required}")
+        print(f"  {mark} {key}. {step['name']}")
 
     print(f"\n  AI分析选项:")
     for key in AI_STEP_ORDER:

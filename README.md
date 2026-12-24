@@ -988,15 +988,15 @@ python ai_trace.py --reset          # 重置参数记忆
   输出目录: out/安兔兔跑分
 
   分析流程:
-  [✓] 1. 格式转换 (perfetto → systrace)            [必选]
-  [✓] 2. IO 事件提取 (16列 XLSX/CSV)               [必选]
-  [ ] 3. 超大 Trace 时间切片拆分                     [可选]
-  [ ] 4. IO 时延分析 (调度+器件耗时分布图)           [可选]
-  [ ] 5. IO 大小分布 (扇区+KB分布图)                [可选]
-  [ ] 6. 进程 IO 统计 (按线程, 数据量降序)           [可选]
-  [ ] 7. 指定 PID/TID 全维度分析 (独立 XLSX + 4图)   [可选]
-  [ ] 8. IO 综合诊断 (队列深度/IOPS/百分位/读写分离)  [可选]
-  [ ] 9. 生成分析报告                                [可选]
+  [✓] 1. 格式转换 (perfetto → systrace)
+  [✓] 2. IO 事件提取 (16列 XLSX/CSV)
+  [ ] 3. 超大 Trace 时间切片拆分
+  [ ] 4. IO 时延分析 (调度+器件耗时分布图)
+  [ ] 5. IO 大小分布 (扇区+KB分布图)
+  [ ] 6. 进程 IO 统计 (按线程, 数据量降序)
+  [ ] 7. 指定 PID/TID 全维度分析 (独立 XLSX + 4图)
+  [ ] 8. IO 综合诊断 (队列深度/IOPS/百分位/读写分离)
+  [ ] 9. 生成分析报告
 
   AI分析选项:
   [ ] AI1. IO 卡顿快速分析 (阻塞 IO 根因拆解)
@@ -1009,6 +1009,8 @@ python ai_trace.py --reset          # 重置参数记忆
   [Q] 退出
 ```
 
+> 所有步骤均为可选，按需执行；步骤 1 对 systrace/ftrace 纯文本 trace 会提示可直接文本打开、无需转换并自动跳过。
+
 ### 核心特性
 
 | 特性 | 说明 |
@@ -1019,7 +1021,7 @@ python ai_trace.py --reset          # 重置参数记忆
 | **状态追踪** | 已完成步骤标记 `✓`，重开脚本也能看到进度 |
 | **容错设计** | 各步骤独立子进程执行，任一步骤失败不中断后续步骤 |
 | **Trace 选择** | 多 trace 文件时交互选择，单文件自动跳过 |
-| **文本 trace 支持** | 自动识别 `trace/` 下非 perfetto 的 systrace/ftrace 文本 trace；步骤 2 自动切换为 `parse_systrace_block_io.py`，后续步骤 4-9 共用同一 `block_io.xlsx` |
+| **文本 trace 支持** | 自动识别 `trace/` 下非 perfetto 的 systrace/ftrace 文本 trace；步骤 2 自动切换为 `parse_systrace_block_io.py`，后续步骤 4-9 共用同一 `block_io.xlsx`；若选择步骤 1 会提示可直接用文本编辑器打开、无需转换并自动跳过 |
 | **表格选择** | 步骤4-8 自动扫描 `out/` 及 `_segments/` 目录下所有 `*_block_io.*` 文件，支持交互选择切片表格 |
 | **Sheet 选择** | 读取 XLSX 时，Sheet 名不存在或传 `?` 时，自动列出所有 Sheet 名称供按编号选择 |
 | **多目标分隔** | `--pid`/`--tid` 支持中/英文逗号、分号或空格分隔，中文逗号「，」也能正确解析 |
@@ -1121,7 +1123,7 @@ python scripts\AI\io_chat.py --trace com.ss.android.ugc.aweme
 
 ### 方式六: systrace / ftrace 文本 trace 工作流
 
-适用于 `trace/` 下的 ftrace 文本（如 `trace/io_trace_周日022606_000213`），无需步骤 1 格式转换：
+适用于 `trace/` 下的 ftrace 文本（如 `trace/io_trace_周日022606_000213`），无需步骤 1 格式转换（若误选步骤 1，会提示可直接文本打开并跳过）：
 
 ```powershell
 # 1. 步骤2：文本 trace 解析为 block_io.xlsx（时间用本 trace 的秒值）
